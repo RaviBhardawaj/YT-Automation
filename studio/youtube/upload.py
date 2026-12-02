@@ -55,8 +55,9 @@ def privacy_for(production: dict[str, Any]) -> dict[str, Any]:
 def _made_for_kids(production: dict[str, Any]) -> bool:
     """The destination channel's made-for-kids setting (required by YouTube/COPPA for kid-directed videos)."""
     from .. import channels
-    if (db.loads(production.get("request"), {}) or {}).get("made_for_kids"):    # e.g. House Arrest: always for kids
-        return True
+    plan = db.loads(production.get("request"), {}) or {}
+    if "made_for_kids" in plan:                 # a series sets its own audience (House Arrest: general or kids)
+        return bool(plan["made_for_kids"])
     ch = channels.get(production.get("channel_id"))
     return bool(ch["made_for_kids"]) if ch else bool(profile.made_for_kids())
 

@@ -312,6 +312,14 @@ WAKE_UP = [   # the same every day (allowed: a shared intro is not 'repetitive c
     ("taala", "शाबाश! अब सब मिलकर... हाउस अरेस्ट!", "shout"),
 ]
 
+GENERAL_RULES = (
+    "AUDIENCE RULES (must follow): a family / general audience (not made for kids, no age restriction). The cast "
+    "are cartoon kids, so keep it family-friendly. Spooky fun IS welcome to grab attention: a night-time ghost "
+    "story (भूत), someone dressed as a witch (चुड़ैल / डायन), strange noises, a 'haunted' store room, a monster "
+    "costume — scary-funny and suspenseful, usually ending in a reveal or a laugh. NOT allowed: gore, blood, "
+    "injuries, weapons, real violence, deaths, self-harm, swearing, insults about body or skin, romance between the "
+    "kids, brands, real people, dangerous stunts viewers could copy. Never ask viewers for personal details. Never "
+    "guilt-trip viewers into watching, liking or subscribing. Fights end in a make-up within a day or two.\n")
 HOUSE_RULES = (
     "KID-SAFE RULES (must follow): audience is children 4-12. No insults, name-calling, body or skin jokes, "
     "bullying, threats, violence, scary content, ghosts, weapons, blood, romance, brands, real people, dangerous "
@@ -322,6 +330,35 @@ HOUSE_RULES = (
     "ORIGINALITY RULES: this is an ORIGINAL show. Never mention or quote any other TV show, reality show, host, "
     "film, song or brand. Use only our own names: House Arrest, Taala Ji, Dil Ki Baat corner (दिल की बात कोना), "
     "Chhupa Kamra (छुपा कमरा), Golden Key (गोल्डन की). Do not use the words nomination, eviction or confession room.")
+
+
+def audience(channel_id: int) -> str:
+    """'general' (not made for kids, no age restriction; spooky moments allowed) or 'kids' (Made for Kids)."""
+    return state(channel_id).get("audience") or "general"
+
+
+def rules(channel_id: int) -> str:
+    if audience(channel_id) == "kids":
+        return HOUSE_RULES
+    return GENERAL_RULES + HOUSE_RULES[HOUSE_RULES.index("ORIGINALITY RULES"):]
+
+
+def set_audience(channel_id: int, aud: str) -> dict[str, Any]:
+    """Switch the series' audience; episodes not uploaded yet follow the new setting."""
+    if aud not in ("general", "kids"):
+        raise ValueError("audience must be general or kids")
+    st = state(channel_id)
+    st["audience"] = aud
+    _save_state(channel_id, st)
+    n = 0
+    for r in db.q("SELECT id, request FROM productions WHERE channel_id=? AND youtube_video_id IS NULL AND "
+                  "json_extract(request,'$.series.name')=?", (channel_id, SERIES)):
+        plan = db.loads(r["request"], {}) or {}
+        plan["made_for_kids"] = aud == "kids"
+        db.update("productions", r["id"], {"request": json.dumps(plan, ensure_ascii=False)})
+        n += 1
+    logs.event("info", "creative", f"{SHOW}: audience set to {aud} ({n} episode(s) not uploaded yet updated)")
+    return {"audience": aud, "episodes_updated": n}
 
 
 def bible_text(day: int) -> str:
@@ -370,9 +407,8 @@ def setup(channel_id: int, *, start: str | None = None, release: str = "17:00") 
     if start:
         st["start"] = start
     _save_state(channel_id, st)
-    if not ch.get("made_for_kids"):
-        channels.update(channel_id, {"made_for_kids": True})
-        logs.event("info", "creative", f"{SHOW}: '{ch['name']}' set to Made for Kids (required for this series)")
+    st.setdefault("audience", "general")
+    _save_state(channel_id, st)
     return st
 
 
@@ -486,7 +522,7 @@ def write(channel_id: int, day: int, *, feedback: str = "") -> dict[str, Any]:
     head = (f"SHOW: {SHOW} (हाउस अरेस्ट), Season {SEASON}, Day {day} of {DAYS_IN_SEASON} — an ORIGINAL 2D cartoon "
             f"reality show for kids on the channel '{ch['name']}'. Ten kids live in one house for 30 days; Taala Ji "
             "(the talking golden padlock on the front door, deep dramatic voice, loving and funny) is the host.\n"
-            f"CAST (keys and personalities):\n{bible_text(day)}\n{HOUSE_RULES}\n"
+            f"CAST (keys and personalities):\n{bible_text(day)}\n{rules(channel_id)}\n"
             f"TODAY (Day {day}, '{plan['title']}'): task = {plan['task']}; problem = {plan['problem']}; "
             f"fix = {plan['fix']}; end on the cliffhanger = {plan['cliffhanger']}.\n"
             + _memory_text(channel_id, day) + "\n"
@@ -635,7 +671,7 @@ def start(channel_id: int, day: int, *, release: str | None = None) -> int:
     plan = {"request": f"{SHOW} Day {day}", "content_type": "kids", "format": "both", "language": "Hindi",
             "long_minutes": EPISODE_MINUTES, "short_seconds": 50, "tone": "cheerful, warm, funny",
             "use_cast": True, "decided_by": "series", "series": {"name": SERIES, "day": day, "season": SEASON},
-            "release_at": release_at(channel_id, day), "made_for_kids": True}
+            "release_at": release_at(channel_id, day), "made_for_kids": audience(channel_id) == "kids"}
     pid = workflow.create(channel_id, plan["request"], actor="series", plan=plan,
                           scheduled_for=f"{SERIES}-day{day}")
     db.update("productions", pid, {"title": episode_title(day)})
@@ -806,7 +842,8 @@ def kids_channel_id() -> int:
 def _main() -> None:
     from .. import bootstrap  # noqa: F401  (database, settings, workers' handlers)
     ap = argparse.ArgumentParser(prog="house_arrest")
-    ap.add_argument("cmd", choices=["setup", "start", "status", "check", "focus", "unfocus"])
+    ap.add_argument("cmd", choices=["setup", "start", "status", "check", "focus", "unfocus", "audience", "retry"])
+    ap.add_argument("--audience", choices=["general", "kids"], default="general")
     ap.add_argument("--channel", type=int, help="studio channel id (default: the kids channel)")
     ap.add_argument("--day", type=int, default=1)
     ap.add_argument("--start", help="Day 1 date, YYYY-MM-DD")
@@ -819,6 +856,15 @@ def _main() -> None:
         setup(a.channel, start=a.start, release=a.release)
         print(json.dumps(focus(a.channel, True), indent=2))
         print(f"Day 1 production: {start(a.channel, 1, release=a.release_at)}")
+    elif a.cmd == "audience":
+        print(json.dumps(set_audience(a.channel, a.audience), indent=2))
+    elif a.cmd == "retry":                     # write the day's script again (after a failed policy check)
+        from .. import pipeline
+        pid = (state(a.channel).get("episodes") or {}).get(str(a.day))
+        if not pid:
+            raise SystemExit(f"Day {a.day} has not been started")
+        pipeline.reset_to_stage(int(pid), "script")
+        print(f"Day {a.day} (production {pid}) is writing its script again")
     elif a.cmd in ("focus", "unfocus"):
         print(json.dumps(focus(a.channel, a.cmd == "focus"), indent=2))
     elif a.cmd == "start":
