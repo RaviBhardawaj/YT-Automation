@@ -76,6 +76,8 @@ def stage_script(p: dict[str, Any]) -> None:
     from .. import pipeline
     ch = channels.get(p["channel_id"])
     plan = plan_of(p)
+    if (plan.get("series") or {}).get("name"):
+        return _series_script(p, ch, plan)
     idea = db.q1("SELECT * FROM topics WHERE id=?", (p["topic_id"],)) if p.get("topic_id") else None
     sp = screenplay.write(plan, ch, idea)
     screenplay.save_new_characters(ch["id"], sp, p["id"], oneoff=plan.get("use_cast") is False)
@@ -83,6 +85,27 @@ def stage_script(p: dict[str, Any]) -> None:
     pipeline.save(p["id"], package=pkg, title=sp["title"])
     logs.event("info", "creative", f"Screenplay: {len(sp['scenes'])} scenes, {sp['words']} words — '{sp['title']}'",
                production_id=p["id"])
+
+
+def _series_script(p: dict[str, Any], ch: dict[str, Any], plan: dict[str, Any]) -> None:
+    """A series episode (House Arrest): written from the season plan and story memory, then the kids policy check —
+    one rewrite with the problems as feedback, then it stops for the owner. Nothing is voiced before it passes."""
+    from .. import pipeline
+    from . import house_arrest, kids_policy
+    day = int(plan["series"]["day"])
+    sp = house_arrest.write(ch["id"], day)
+    res = kids_policy.check_script(sp, ch["id"], day)
+    if not res["passed"]:
+        kids_policy.log(p["id"], res)
+        sp = house_arrest.write(ch["id"], day, feedback="; ".join(res["problems"]))
+        res = kids_policy.check_script(sp, ch["id"], day)
+    kids_policy.log(p["id"], res)
+    pipeline.save(p["id"], package={**sp, "plan": plan, "policy": res}, title=sp["title"])
+    if not res["passed"]:
+        raise pipeline.NeedsAttention("Kids policy check failed twice: " + "; ".join(res["problems"])[:600])
+    house_arrest.remember(ch["id"], day, sp)
+    logs.event("info", "creative", f"{house_arrest.SHOW} Day {day}: {len(sp['scenes'])} scenes, {sp['words']} words, "
+               "policy check passed", production_id=p["id"])
 
 
 def stage_characters(p: dict[str, Any]) -> None:
@@ -118,7 +141,7 @@ def _voice_for(speaker: str, cast: dict[str, Any], ch: dict[str, Any],
         base = tts.voice_settings()
         engine, voice_id = base.get("engine", "sarvam"), base.get("voice_id", "ritu")
     if engine == "sarvam" and not settings.secret("sarvam_api_key"):
-        engine, voice_id = "kokoro", KOKORO_FALLBACK[gender]
+        engine, voice_id = "kokoro", v.get("kokoro_id") or KOKORO_FALLBACK[gender]
     return engine, voice_id, pace
 
 
@@ -207,6 +230,7 @@ def _render(p: dict[str, Any], fmt: str, scene_ids: list[int], audio_lines: dict
 
 
 def _draw_and_mix(p, fmt, scene_ids, audio_lines, out_dir, silent, *, title_card, end_card, hook):
+    series = (p["package"].get("series") or {}).get("day") if fmt == "long" else None
     pkg = p["package"]
     cast = p["episode"]["cast"]
     ch = channels.get(p["channel_id"])
@@ -252,9 +276,19 @@ def _draw_and_mix(p, fmt, scene_ids, audio_lines, out_dir, silent, *, title_card
         voice.append(a)
         scenes_t.append({"scene": si, "start": round(t0, 2), "end": round(t0 + frames / cartoon.FPS, 2)})
         t0 += frames / cartoon.FPS
+        if series and si == scene_ids[0] and sc.get("segment") == "cold_open":   # the show's title after the cold open
+            d = 3.0
+            jobs.append({"what": "card", "text": [("HOUSE ARREST", 72, (255, 214, 0)), ("हाउस अरेस्ट", 44, (255, 255, 255)),
+                                                  (f"DAY {series}", 60, (255, 140, 60))],
+                         "seconds": d, "kw": {"cast": cast_list, "mood": "happy", "scene": sc}})
+            pad(d)
+            srt.append((t0, t0 + d, f"House Arrest — Day {series}"))
+            t0 += d
     if end_card:
         d = 3.2
         bye = "फिर मिलेंगे अगले एपिसोड में — सब्सक्राइब करना न भूलें!" if hindi else "See you in the next episode — subscribe!"
+        if series:
+            bye = f"कल मिलते हैं — Day {series + 1} में!" if series < 30 else "Season 1 पूरा! जल्द मिलेंगे Season 2 में!"
         last_mood = pkg["scenes"][scene_ids[-1]].get("mood", "funny")
         jobs.append({"what": "card", "text": [(bye, 40, (255, 255, 255)), (ch["name"], 30, (255, 214, 0))],
                      "seconds": d, "kw": {"cast": cast_list,
@@ -295,7 +329,8 @@ def stage_animate(p: dict[str, Any]) -> None:
         res = _render(p, "short", seg["scenes"], lines, workdir(p["id"]), title_card=False, end_card=False,
                       hook=seg.get("hook", ""))                # ends on the joke, so the Short loops
     else:
-        if settings.get("visuals.story_backgrounds"):    # drawn story sets per scene, checked and auto-fixed
+        # drawn story sets per scene, checked and auto-fixed — not for a series, which keeps its own fixed house sets
+        if settings.get("visuals.story_backgrounds") and not p["package"].get("series"):
             from . import scene_art
             ch = channels.get(p["channel_id"]) or {}
             reuse = ch.get("status") not in (None, "hidden") and not plan_of(p).get("no_upload")
@@ -359,6 +394,8 @@ def stage_qa(p: dict[str, Any]) -> None:
     add("audio track", any(s.get("codec_type") == "audio" for s in streams), "dialogue + music")
     if p["format"] == "short":
         add("Short length", 8 <= dur <= 180, f"{dur:.1f}s")
+    elif (p.get("package") or {}).get("series"):
+        add("episode length (series: about 25 min)", dur >= 20 * 60, f"{dur / 60:.1f} min")
     else:
         add("episode length", dur >= 60, f"{dur / 60:.1f} min")
     add("subtitles", bool(p.get("srt_path")) and Path(p["srt_path"]).exists(), "SRT written from dialogue timings")
@@ -376,6 +413,11 @@ def stage_qa(p: dict[str, Any]) -> None:
     speakers = {ln["speaker"] for s in pkg.get("scenes", []) for ln in s["lines"]} - {charmod.NARRATOR_KEY}
     add("character consistency", speakers <= set(cast),
         f"{len(cast)} bible characters with frozen designs and voices; speakers {sorted(speakers)}")
+    if pkg.get("series"):                               # kids policy, second pass: the finished video
+        from . import kids_policy
+        checks += kids_policy.check_release({**p, "package": pkg, "request": p.get("request") if p["kind"] == "story"
+                                             else pipeline.load(p["parent_id"]).get("request")},
+                                            channels.get(p["channel_id"]))
     passed = all(c["ok"] for c in checks)
     from . import viral                                 # viral checks inform; they never block a video
     tl = p.get("timeline") or {}
@@ -416,7 +458,7 @@ def stage_review(p: dict[str, Any]) -> None:
     from ..youtube import oauth
     ch = channels.get(p["channel_id"])
     pkg = p["package"]
-    if p["kind"] == "story" and not pkg.get("title_variants"):     # the best of 5 scored, honest titles
+    if p["kind"] == "story" and not pkg.get("title_variants") and not pkg.get("series"):  # best of 5 scored titles
         from . import viral
         ch_ = channels.get(p["channel_id"]) or {}
         summary = f"{pkg.get('logline', '')} " + " ".join(s.get("summary", "") for s in pkg.get("scenes", []))

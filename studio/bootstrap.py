@@ -26,6 +26,7 @@ def init(start_background: bool = False) -> None:
         channels.adopt_finance_orphans()
         from . import scheduler, tasks  # noqa: F401  (registers task handlers)
         from . import kahaani_tasks  # noqa: F401  (KahaaniVerse handlers)
+        from .creative import house_arrest  # noqa: F401  (House Arrest series handler)
         from .media import tts
         try:
             tts.ensure_espeak_data()

@@ -767,7 +767,9 @@ def approve(pid: int, *, privacy: str, publish_at: str | None, by: str = "user")
             save(pid, status="awaiting_approval", error=msg)
             return
         raise NeedsAttention(msg)
-    if by.startswith("auto") and ch and privacy == "public" and slot_for(p, ch):
+    if (db.loads(p.get("request"), {}) or {}).get("release_at") and privacy == "public" and slot_for(p, ch):
+        privacy, publish_at = "scheduled", slot_for(p, ch)      # a series episode keeps its daily release time
+    elif by.startswith("auto") and ch and privacy == "public" and slot_for(p, ch):
         privacy, publish_at = "scheduled", slot_for(p, ch)                # goes public at the channel's time
     if by.startswith("auto") and (db.loads(p.get("request"), {}) or {}).get("no_upload"):
         save(pid, status="awaiting_approval", error="Ready to download — made without a channel, so it isn't "
@@ -793,6 +795,10 @@ def approve(pid: int, *, privacy: str, publish_at: str | None, by: str = "user")
 def slot_for(p: dict[str, Any], ch: dict[str, Any]) -> str | None:
     """When this video goes public: the channel's next free daily slot; a Short never before its full episode."""
     from . import channels
+    from datetime import datetime, timezone
+    rel = (db.loads(p.get("request"), {}) or {}).get("release_at")
+    if rel:                                   # a series episode (and its Shorts) goes public at the series' time
+        return rel if rel > datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") else None
     slot = channels.next_publish_slot(ch, p.get("kind") not in channels.SHORT_KINDS)
     if slot and p.get("parent_id"):
         parent = db.q1("SELECT publish_at, privacy FROM productions WHERE id=?", (p["parent_id"],))

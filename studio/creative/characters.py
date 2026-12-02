@@ -75,7 +75,7 @@ def for_channel(channel_id: int, include_draft: bool = True, include_all: bool =
     if include_all:
         cond = ""
     elif include_draft:
-        cond = " AND status NOT IN ('retired','oneoff')"
+        cond = " AND status NOT IN ('retired','oneoff','series')"   # a series' cast stays in its series
     else:
         cond = " AND status='approved'"
     return [_row(r) for r in db.q("SELECT * FROM characters WHERE channel_id=?" + cond + " ORDER BY id", (channel_id,))]

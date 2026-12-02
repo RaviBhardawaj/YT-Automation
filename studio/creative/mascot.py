@@ -65,6 +65,14 @@ MASCOTS: dict[str, dict[str, Any]] = {
 }
 
 
+# Taala Ji (House Arrest series host): a talking golden padlock on the house's front door. It speaks in a deep,
+# heavy, dramatic voice (a generic deep TTS voice pitched down — not modelled on any real show's host or voice artist).
+MASCOTS["taala_ji"] = {"name": "Taala Ji", "name_hi": "ताला जी", "variant": "taala",
+                       "voice": {"engine": "sarvam", "voice_id": "kabir", "kokoro_id": "hm_omega", "pace": 0.88,
+                                 "pitch": 0.8},
+                       "script_rule": ""}
+
+
 def of(channel: dict[str, Any] | None) -> dict[str, Any] | None:
     """The channel's mascot (None when it has none)."""
     key = ((channel or {}).get("branding") or {}).get("mascot")
@@ -75,6 +83,12 @@ def draw_in_scene(img: Image.Image, design: dict[str, Any], x: float, ground: fl
                   state: dict[str, Any]) -> None:
     """A mascot as a story character: about two thirds of a person's height, feet on the scene's ground."""
     m = MASCOTS.get(design.get("mascot") or "")
+    if (m or {}).get("variant") == "taala":
+        size = max(40, int(height * 0.6))
+        pic = draw_taala(float(state.get("t", 0.0)), float(state.get("amp", 0.0)) if state.get("talking") else 0.0,
+                         blink=bool(state.get("blink")), look=float(state.get("look", 0.0)), size=size)
+        img.paste(pic, (int(x - size / 2), int(ground - size * 0.98)), pic)
+        return
     size = max(40, int(height * 0.72))
     pic = draw_fibbu(float(state.get("t", 0.0)), float(state.get("amp", 0.0)) if state.get("talking", True) else 0.0,
                      blink=bool(state.get("blink")), look=float(state.get("look", 0.0)),
@@ -106,6 +120,51 @@ def voice_for(m: dict[str, Any], language: str) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ drawing
+
+def draw_taala(t: float, amp: float, *, blink: bool, look: float = 0.0, size: int = 600) -> Image.Image:
+    """One frame of Taala Ji: a gold padlock body with a silver shackle, big eyes, thick brows (dramatic when it
+    talks) and a mouth that opens with the voice. Transparent canvas, bottom of the lock at the canvas bottom."""
+    S = size * SS
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    u = S / 600
+    bob = math.sin(t * 2 * math.pi * 0.6) * 5 + amp * 6
+    lw = int(8 * u)
+    ink = (70, 45, 10)
+    # shackle
+    d.arc([170 * u, (40 - bob) * u, 430 * u, (330 - bob) * u], 180, 360, fill=(190, 195, 205), width=int(46 * u))
+    d.arc([170 * u, (40 - bob) * u, 430 * u, (330 - bob) * u], 180, 360, fill=ink, width=lw // 2)
+    d.rectangle([170 * u, (185 - bob) * u, 216 * u, (250 - bob) * u], fill=(190, 195, 205))
+    d.rectangle([384 * u, (185 - bob) * u, 430 * u, (250 - bob) * u], fill=(190, 195, 205))
+    # body
+    d.rounded_rectangle([95 * u, (220 - bob) * u, 505 * u, 590 * u], radius=int(80 * u), fill=GOLD, outline=ink,
+                        width=lw)
+    d.rounded_rectangle([125 * u, (245 - bob) * u, 475 * u, (300 - bob) * u], radius=int(25 * u),
+                        fill=(255, 214, 90))                               # shine
+    # eyes
+    for ex in (225, 375):
+        cx, cy = ex * u, (350 - bob) * u
+        if blink:
+            d.line([cx - 40 * u, cy, cx + 40 * u, cy], fill=ink, width=lw)
+        else:
+            d.ellipse([cx - 45 * u, cy - 50 * u, cx + 45 * u, cy + 50 * u], fill=(255, 255, 255), outline=ink, width=lw)
+            px = cx + look * 18 * u
+            d.ellipse([px - 20 * u, cy - 18 * u, px + 20 * u, cy + 22 * u], fill=ink)
+            d.ellipse([px - 8 * u, cy - 12 * u, px + 2 * u, cy - 2 * u], fill=(255, 255, 255))
+        tilt = 12 * u + amp * 14 * u                                      # brows lift when it speaks
+        inner = 1 if ex < 300 else -1
+        d.line([cx - 50 * u, cy - 80 * u - (tilt if inner > 0 else 0), cx + 50 * u,
+                cy - 80 * u - (0 if inner > 0 else tilt)], fill=ink, width=int(16 * u))   # furrowed: dramatic
+    # keyhole nose
+    d.ellipse([285 * u, (405 - bob) * u, 315 * u, (435 - bob) * u], fill=ink)
+    d.polygon([(290 * u, (425 - bob) * u), (310 * u, (425 - bob) * u), (318 * u, (465 - bob) * u),
+               (282 * u, (465 - bob) * u)], fill=ink)
+    # mustache-free mouth: opens with the voice
+    mh = 8 * u + amp * 55 * u
+    d.rounded_rectangle([235 * u, (490 - bob) * u, 365 * u, (490 - bob) * u + mh], radius=int(min(mh, 40 * u) / 2),
+                        fill=(120, 30, 40), outline=ink, width=lw // 2)
+    return img.resize((size, size), Image.LANCZOS)
+
 
 def _spiral(d: ImageDraw.ImageDraw, cx: float, cy: float, scale: float, width: int) -> None:
     """A golden (Fibonacci) spiral: r grows by φ every quarter turn."""
