@@ -25,7 +25,10 @@ SIZES = {"long": (1280, 720), "short": (720, 1280)}           # drawn size; enco
 OUT = {"long": (1920, 1080), "short": (1080, 1920)}
 INK = (28, 24, 30)
 LOCATIONS = ["home", "kitchen", "office", "school", "shop", "bank", "hospital", "street", "market", "park", "rooftop",
-             "city", "forest", "beach", "temple", "graveyard", "haunted_house", "train", "space", "village"]
+             "city", "forest", "beach", "temple", "graveyard", "haunted_house", "train", "space", "village",
+             # the reality-house sets (House Arrest series), usable by any kids story
+             "living_room", "bedroom", "dil_ki_baat", "garden", "task_arena"]
+HOUSE_SETS = ("living_room", "bedroom", "dil_ki_baat", "garden", "task_arena")
 
 
 def _shade(c: tuple[int, int, int], f: float) -> tuple[int, int, int]:
@@ -102,6 +105,9 @@ def background(location: str, time: str, mood: str, w: int, h: int) -> Image.Ima
     d = ImageDraw.Draw(img)
     portrait = h > w
     floor_y = int(h * (0.62 if portrait else 0.7))
+    if location in HOUSE_SETS:
+        _house_set(d, img, location, time, w, h, floor_y)
+        return _mood_grade(img, location, mood, w, h, floor_y)
     indoor = location in ("home", "kitchen", "office", "school", "shop", "bank", "hospital", "train")
     if indoor:
         walls = {"home": ((238, 214, 180), (150, 105, 70)), "kitchen": ((210, 235, 220), (190, 170, 150)),
@@ -179,6 +185,10 @@ def background(location: str, time: str, mood: str, w: int, h: int) -> Image.Ima
                 sx, sy = _seed("sp", i) * w, _seed("spy", i) * floor_y
                 d.ellipse([sx, sy, sx + 2, sy + 2], fill=(255, 255, 255))
             d.ellipse([w * 0.1, h * 0.1, w * 0.1 + h * 0.18, h * 0.28], fill=(90, 150, 220))
+    return _mood_grade(img, location, mood, w, h, floor_y)
+
+
+def _mood_grade(img: Image.Image, location: str, mood: str, w: int, h: int, floor_y: int) -> Image.Image:
     if mood in ("scary", "tense") or location in ("graveyard", "haunted_house"):
         img = Image.blend(img, Image.new("RGB", (w, h), (10, 15, 40)), 0.35)
         fog = Image.new("L", (w, h), 0)
@@ -191,6 +201,91 @@ def background(location: str, time: str, mood: str, w: int, h: int) -> Image.Ima
     elif mood == "sad":
         img = Image.blend(img, Image.new("RGB", (w, h), (70, 80, 110)), 0.2)
     return img
+
+
+def _heart(d, cx, cy, r, fill):
+    d.ellipse([cx - r, cy - r * 0.8, cx, cy + r * 0.2], fill=fill)
+    d.ellipse([cx, cy - r * 0.8, cx + r, cy + r * 0.2], fill=fill)
+    d.polygon([(cx - r * 0.97, cy - r * 0.15), (cx + r * 0.97, cy - r * 0.15), (cx, cy + r * 1.05)], fill=fill)
+
+
+def _house_set(d, img, location, time, w, h, floor_y) -> None:
+    """The House Arrest house: one bright colour style shared by every room, so it reads as one home."""
+    night = time == "night"
+    if location == "living_room":
+        _indoor(d, w, h, floor_y, (252, 226, 170), (176, 120, 80))
+        for i in range(0, w, 70):                               # striped wallpaper
+            d.rectangle([i, 0, i + 30, floor_y], fill=(248, 214, 150))
+        _window(d, w * 0.06, h * 0.12, w * 0.18, h * 0.26, time)
+        d.rounded_rectangle([w * 0.30, floor_y - h * 0.16, w * 0.70, floor_y + 6], radius=26, fill=(235, 110, 60))
+        d.rounded_rectangle([w * 0.30, floor_y - h * 0.24, w * 0.70, floor_y - h * 0.13], radius=26, fill=(250, 140, 80))
+        for k, c in enumerate(("teal", "yellow", "purple")):     # cushions
+            x = w * (0.36 + k * 0.11)
+            d.rounded_rectangle([x, floor_y - h * 0.2, x + w * 0.07, floor_y - h * 0.13], radius=12, fill=COLOURS[c])
+        d.ellipse([w * 0.22, floor_y + h * 0.05, w * 0.78, floor_y + h * 0.2], fill=(120, 190, 200))
+        d.rectangle([w * 0.80, h * 0.10, w * 0.96, floor_y], fill=(150, 90, 50), outline=(110, 60, 30), width=6)
+        d.ellipse([w * 0.81, h * 0.42, w * 0.83, h * 0.45], fill=(212, 175, 55))   # the front door (Taala Ji's door)
+        d.line([(w * 0.5, 0), (w * 0.5, h * 0.08)], fill=(80, 70, 60), width=4)
+        d.pieslice([w * 0.45, h * 0.05, w * 0.55, h * 0.14], 180, 360, fill=(255, 214, 0) if not night else (255, 240, 180))
+    elif location == "bedroom":
+        wall = (196, 212, 250) if not night else (60, 70, 120)
+        _indoor(d, w, h, floor_y, wall, (150, 110, 90) if not night else (80, 60, 55))
+        if night:
+            for i in range(30):
+                sx, sy = _seed("bst", i) * w, _seed("bsty", i) * floor_y * 0.6
+                d.ellipse([sx, sy, sx + 5, sy + 5], fill=(255, 240, 170))
+        _window(d, w * 0.42, h * 0.10, w * 0.16, h * 0.22, time)
+        for x0 in (0.03, 0.75):                                 # bunk beds
+            x1 = x0 + 0.22
+            d.rectangle([w * x0, floor_y - h * 0.42, w * (x0 + 0.015), floor_y], fill=(120, 80, 50))
+            d.rectangle([w * (x1 - 0.015), floor_y - h * 0.42, w * x1, floor_y], fill=(120, 80, 50))
+            for y, c in ((0.36, "pink"), (0.12, "blue")):
+                d.rectangle([w * x0, floor_y - h * y, w * x1, floor_y - h * (y - 0.05)], fill=(120, 80, 50))
+                d.rectangle([w * (x0 + 0.015), floor_y - h * (y + 0.04), w * (x1 - 0.015), floor_y - h * y],
+                            fill=COLOURS[c])
+                d.ellipse([w * (x0 + 0.02), floor_y - h * (y + 0.06), w * (x0 + 0.07), floor_y - h * (y + 0.01)],
+                          fill=(250, 250, 250))
+    elif location == "dil_ki_baat":
+        d.rectangle([0, 0, w, h], fill=(70, 40, 100))
+        for i in range(0, w, 60):                               # curtain folds
+            d.rectangle([i, 0, i + 28, h], fill=(90, 50, 125))
+        _heart(d, w * 0.5, h * 0.3, h * 0.16, (240, 90, 140))
+        _heart(d, w * 0.5, h * 0.3, h * 0.11, (255, 150, 180))
+        d.rectangle([0, floor_y, w, h], fill=(60, 35, 80))
+        d.rounded_rectangle([w * 0.38, floor_y - h * 0.2, w * 0.62, floor_y + h * 0.04], radius=30, fill=(150, 70, 190))
+        d.rounded_rectangle([w * 0.36, floor_y - h * 0.32, w * 0.64, floor_y - h * 0.16], radius=40, fill=(175, 95, 210))
+        glow = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(glow).ellipse([w * 0.2, -h * 0.2, w * 0.8, floor_y + h * 0.1], fill=70)
+        img.paste(Image.composite(Image.new("RGB", (w, h), (255, 230, 200)), img,
+                                  glow.filter(ImageFilter.GaussianBlur(60))))
+    elif location == "garden":
+        _sky(d, w, h, floor_y, time)
+        d.rectangle([0, h * 0.18, w, floor_y], fill=(250, 210, 150) if not night else (90, 75, 70))   # house wall
+        _window(d, w * 0.12, h * 0.26, w * 0.14, h * 0.18, time)
+        _window(d, w * 0.72, h * 0.26, w * 0.14, h * 0.18, time)
+        for x in range(0, w, 40):                               # fence
+            d.rectangle([x + 6, floor_y - h * 0.1, x + 26, floor_y], fill=(250, 250, 245) if not night else (150, 150, 150))
+        d.rectangle([0, floor_y, w, h], fill=(110, 190, 90) if not night else (40, 80, 45))
+        for i in range(14):                                     # flower beds
+            fx = w * (0.03 + 0.07 * i)
+            d.ellipse([fx, floor_y + h * 0.02, fx + 18, floor_y + h * 0.02 + 18],
+                      fill=COLOURS[["red", "yellow", "pink", "orange", "purple"][i % 5]])
+        d.line([(w * 0.88, floor_y - h * 0.35), (w * 0.88, floor_y)], fill=(120, 80, 50), width=10)   # swing
+        d.line([(w * 0.97, floor_y - h * 0.35), (w * 0.97, floor_y)], fill=(120, 80, 50), width=10)
+        d.line([(w * 0.87, floor_y - h * 0.35), (w * 0.98, floor_y - h * 0.35)], fill=(120, 80, 50), width=10)
+        d.rectangle([w * 0.9, floor_y - h * 0.1, w * 0.95, floor_y - h * 0.085], fill=(230, 70, 70))
+    elif location == "task_arena":
+        _sky(d, w, h, floor_y, time)
+        d.rectangle([0, floor_y, w, h], fill=(90, 170, 220) if not night else (40, 60, 100))
+        d.rounded_rectangle([w * 0.1, floor_y - h * 0.06, w * 0.9, floor_y + h * 0.04], radius=20,
+                            fill=(255, 200, 60))
+        for i in range(17):                                     # bunting
+            x = w * i / 16
+            d.polygon([(x, h * 0.08), (x + w / 16, h * 0.08), (x + w / 32, h * 0.15)],
+                      fill=COLOURS[["red", "yellow", "green", "blue", "pink", "orange"][i % 6]])
+        d.line([(0, h * 0.08), (w, h * 0.08)], fill=(80, 80, 80), width=3)
+        for x in (0.05, 0.95):                                  # cones
+            d.polygon([(w * x - 18, floor_y), (w * x + 18, floor_y), (w * x, floor_y - 50)], fill=(255, 120, 30))
 
 
 # ------------------------------------------------------------------ characters

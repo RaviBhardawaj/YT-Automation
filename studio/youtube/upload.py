@@ -55,6 +55,8 @@ def privacy_for(production: dict[str, Any]) -> dict[str, Any]:
 def _made_for_kids(production: dict[str, Any]) -> bool:
     """The destination channel's made-for-kids setting (required by YouTube/COPPA for kid-directed videos)."""
     from .. import channels
+    if (db.loads(production.get("request"), {}) or {}).get("made_for_kids"):    # e.g. House Arrest: always for kids
+        return True
     ch = channels.get(production.get("channel_id"))
     return bool(ch["made_for_kids"]) if ch else bool(profile.made_for_kids())
 
@@ -155,6 +157,8 @@ def _finish(production: dict[str, Any], video: dict[str, Any], pkg: dict[str, An
     if settings.get("youtube.upload_captions") and production.get("srt_path") and \
             oauth.SCOPE_CAPTIONS in (settings.get("youtube.granted_scopes") or []):
         notes.append(_upload_captions(vid, Path(production["srt_path"])))
+    if pkg.get("series") and production.get("kind") == "story":
+        notes.append(_add_to_playlist(vid, pkg))
     logs.event("info", "youtube", f"Uploaded '{pkg['title']}' → https://youtu.be/{vid} ({'; '.join(notes)})",
                production_id=production["id"])
     return {"video_id": vid, "url": f"https://youtu.be/{vid}", "notes": notes, "status": video.get("status", {})}
@@ -170,3 +174,26 @@ def _upload_captions(video_id: str, srt: Path) -> str:
                       params={"part": "snippet", "uploadType": "multipart"}, content=body,
                       headers={"Content-Type": f"multipart/related; boundary={boundary}"})
     return "captions uploaded" if r.status_code in (200, 201) else f"captions not uploaded ({_reason(r)})"
+
+def _add_to_playlist(video_id: str, pkg: dict[str, Any]) -> str:
+    """Series episodes go into the season playlist (made once). Playlists need the YouTube management permission
+    (the one captions use); without it the note says how to switch it on."""
+    if oauth.SCOPE_CAPTIONS not in (settings.get("youtube.granted_scopes") or []):
+        return ("not added to the season playlist: reconnect YouTube with 'upload captions' switched on "
+                "(Settings › YouTube) so the studio may manage playlists")
+    s = pkg["series"]
+    key = f"youtube.playlist.{s['name']}.s{s.get('season', 1)}"
+    pl = settings.get(key)
+    if not pl:
+        r = oauth.request("POST", "https://www.googleapis.com/youtube/v3/playlists", params={"part": "snippet,status"},
+                          json={"snippet": {"title": f"House Arrest — Season {s.get('season', 1)} (All Episodes)",
+                                            "description": "हाउस अरेस्ट: दस दोस्त, एक घर, तीस दिन। Every episode in order."},
+                                "status": {"privacyStatus": "public"}})
+        if r.status_code >= 400:
+            return f"season playlist not created ({_reason(r)})"
+        pl = r.json()["id"]
+        settings.set(key, pl)
+    r = oauth.request("POST", "https://www.googleapis.com/youtube/v3/playlistItems", params={"part": "snippet"},
+                      json={"snippet": {"playlistId": pl,             # episodes upload in order
+                                        "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
+    return "added to the season playlist" if r.status_code < 400 else f"not added to the playlist ({_reason(r)})"
