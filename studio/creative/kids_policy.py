@@ -36,9 +36,10 @@ OTHER_SHOWS = ["bigg boss", "big boss", "बिग बॉस", "बिगबॉ�
 INSULTS = ["मोटा", "मोटी", "मोटू", "बेवकूफ", "पागल", "गधा", "गधी", "कमीना", "बदसूरत", "कालू", "कलूटी", "नालायक",
            "उल्लू", "idiot", "stupid", "dumb", "fatty", "ugly", "loser", "शटअप", "shut up", "चुप कर", "नफ़रत करता",
            "नफरत करती", "i hate you"]
-VIOLENCE_FEAR = ["मार दूंगा", "मार डालूंगा", "मारूंगा", "थप्पड़", "खून", "चाकू", "बंदूक", "पिस्तौल", "gun", "knife",
-                 "blood", "kill", "मर जा", "मर जाओ", "भूत", "चुड़ैल", "डायन", "ghost", "zombie", "ज़ॉम्बी", "राक्षस",
-                 "monster", "जेल में डाल", "सज़ा मिलेगी", "punish"]
+VIOLENCE = ["मार दूंगा", "मार डालूंगा", "मारूंगा", "थप्पड़", "खून", "चाकू", "बंदूक", "पिस्तौल", "gun", "knife",
+            "blood", "kill", "मर जा", "मर जाओ", "जेल में डाल", "सज़ा मिलेगी", "punish", "लाश", "मौत", "gore", "dead body",
+            "corpse"]
+SPOOKY = ["भूत", "चुड़ैल", "डायन", "ghost", "zombie", "ज़ॉम्बी", "राक्षस", "monster"]   # allowed for a general audience
 ROMANCE = ["गर्लफ्रेंड", "बॉयफ्रेंड", "girlfriend", "boyfriend", "i love you", "आई लव यू", "kiss", "किस करो",
            "शादी करेंगे", "डेट पर"]
 BRANDS = ["coca-cola", "coca cola", "pepsi", "maggi", "मैगी", "cadbury", "कैडबरी", "dairy milk", "kitkat", "iphone",
@@ -52,7 +53,7 @@ GUILT_CTA = ["सब्सक्राइब नहीं किया तो", 
              "नहीं देखा तो", "दुखी हो जाएंगे अगर", "रो देंगे अगर", "if you don't subscribe", "you will be sad if"]
 LECTURE = ["आज हमने सीखा", "आज की सीख", "इस कहानी से हमें", "moral of the story", "मोरल ऑफ द स्टोरी"]
 CHECKS = [("copyright: another show's name or terms", OTHER_SHOWS), ("unkind words or insults", INSULTS),
-          ("violence or scary content", VIOLENCE_FEAR), ("romance", ROMANCE), ("brand or other franchise", BRANDS),
+          ("violence or gore", VIOLENCE), ("scary content (made-for-kids episodes)", SPOOKY), ("romance", ROMANCE), ("brand or other franchise", BRANDS),
           ("asks children for personal details (COPPA)", PERSONAL_DATA),
           ("guilt-trips or pressures viewers (manipulative)", GUILT_CTA),
           ("lectures the lesson instead of showing it", LECTURE)]
@@ -74,9 +75,15 @@ def _hits(text: str, words: list[str]) -> list[str]:
         if re.fullmatch(r"[a-z0-9 \-']+", w_):          # latin: whole words only ("kill" must not match "skill")
             if re.search(r"(?<![a-z])" + re.escape(w_) + r"(?![a-z])", t):
                 found.append(w)
-        elif w_ in t:
+        elif re.search(_DEVA_EDGE + re.escape(w_) + _DEVA_SUFFIX, t):
             found.append(w)
     return found
+
+
+# Hindi terms match as whole words (with a short inflection like भूतों / डायनें), never inside a longer word:
+# "डायनासोर" (dinosaur) does not contain the word "डायन", "अभूतपूर्व" (amazing) does not contain "भूत".
+_DEVA_EDGE = r"(?<![\u0900-\u097F])"
+_DEVA_SUFFIX = r"(?:ों|ो|ें|े|ी|ा|ाएं|ाएँ)?(?![\u0900-\u097F])"
 
 
 def _pairs(text: str) -> set[tuple[str, str]]:
@@ -109,6 +116,8 @@ class Verdict(BaseModel):
 def check_script(sp: dict[str, Any], channel_id: int, day: int, *, use_ai: bool = True,
                  earlier: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """{"passed": bool, "problems": [...], "checks": [{name, ok, detail}]} for one episode's screenplay."""
+    from . import house_arrest
+    general = house_arrest.audience(channel_id) != "kids"
     checks: list[dict[str, Any]] = []
 
     def add(name: str, ok: bool, detail: str) -> None:
@@ -126,6 +135,8 @@ def check_script(sp: dict[str, Any], channel_id: int, day: int, *, use_ai: bool 
     words = sum(len(ln["text"].split()) for s in sp.get("scenes", []) for ln in s.get("lines", []))
     add("length (about 25 minutes)", words >= MIN_WORDS, f"{words} spoken words (needs {MIN_WORDS}+)")
     for name, lst in CHECKS:
+        if general and lst is SPOOKY:
+            continue
         hits = _hits(text + "\n" + meta, lst)
         add(name, not hits, "none found" if not hits else "found: " + ", ".join(sorted(set(hits))[:6]))
     own = _dialogue(sp, skip_fixed=True)
@@ -138,11 +149,17 @@ def check_script(sp: dict[str, Any], channel_id: int, day: int, *, use_ai: bool 
         f"closest earlier episode: Day {worst_day} at {worst:.0%} overlap" if worst_day else "first episode")
     if use_ai:
         try:
-            v, _ = ai.generate("review", "You are a strict YouTube Kids policy reviewer. Output JSON only.",
-                               "Review this Hindi cartoon episode for children 4-12 against: YouTube's made-for-kids "
-                               "quality principles (no negative behaviour left unresolved, nothing sensational, "
-                               "misleading, scary or promotional), no bullying or insults, no emotional manipulation "
-                               "or guilt to make kids watch, no requests for personal details, and no copying of any "
+            audience_rules = (
+                "a GENERAL / family audience (not made for kids, must not need an age restriction): spooky "
+                "ghost or witch moments, suspense and pranks are fine; flag only gore, blood, injuries, weapons, "
+                "real violence, swearing, sexual content or romance between the child characters, dangerous acts "
+                "viewers could copy, hate, bullying that is never resolved, emotional manipulation or guilt to make "
+                "viewers watch, requests for personal details" if general else
+                "children 4-12 under YouTube's made-for-kids quality principles (no negative behaviour left "
+                "unresolved, nothing sensational, misleading, scary or promotional), no bullying or insults, no "
+                "emotional manipulation or guilt to make kids watch, no requests for personal details")
+            v, _ = ai.generate("review", "You are a strict YouTube policy reviewer. Output JSON only.",
+                               f"Review this Hindi cartoon episode for {audience_rules}, and no copying of any "
                                "existing TV show (names, hosts, catchphrases, terms). Small friendly conflicts that "
                                "are resolved are fine. passed=false only for a real problem; list each problem with "
                                "the exact line.\n\nTITLE: " + sp.get("title", "") + "\n\n" + text[:14000],
@@ -159,12 +176,15 @@ def check_release(p: dict[str, Any], ch: dict[str, Any] | None) -> list[dict[str
     pkg = p.get("package") or {}
     out = []
     plan = db.loads(p.get("request"), {}) or {}
-    mfk = bool((ch or {}).get("made_for_kids")) or bool(plan.get("made_for_kids"))
-    out.append({"name": "Made for Kids (COPPA)", "ok": mfk, "severity": "fail",
-                "detail": "uploaded as made for kids" if mfk else "the channel/video is not set to made for kids"})
+    from . import house_arrest
+    want_kids = house_arrest.audience(p["channel_id"]) == "kids"
+    mfk = bool(plan.get("made_for_kids", (ch or {}).get("made_for_kids")))
+    out.append({"name": "audience setting (COPPA)", "ok": mfk == want_kids, "severity": "fail",
+                "detail": ("uploaded as made for kids" if mfk else "uploaded for a general audience (not made for "
+                           "kids, no age restriction)") + ("" if mfk == want_kids else " — does not match the series")})
     meta = " ".join([p.get("title") or "", pkg.get("title", ""), pkg.get("final_description") or "",
                      " ".join(pkg.get("tags", [])), pkg.get("thumbnail_text", "")])
-    bad = sorted({h for _, lst in CHECKS for h in _hits(meta, lst)})
+    bad = sorted({h for _, lst in CHECKS if not (lst is SPOOKY and not want_kids) for h in _hits(meta, lst)})
     out.append({"name": "title, description and tags (policy words)", "ok": not bad, "severity": "fail",
                 "detail": "clean" if not bad else "found: " + ", ".join(bad)})
     return out

@@ -84,7 +84,6 @@ class HouseArrestTest(unittest.TestCase):
     def test_cast_is_fixed_made_for_kids_and_kept_out_of_other_stories(self):
         st = ha.state(self.cid)
         self.assertEqual(len(st["cast"]), len(ha.CAST))
-        self.assertTrue(channels.get(self.cid)["made_for_kids"])
         self.assertEqual(characters.for_channel(self.cid), [])     # not offered to ordinary stories
         taala = characters.get(st["cast"]["taala"])
         self.assertEqual(taala["design"].get("mascot"), "taala_ji")
@@ -126,6 +125,13 @@ class HouseArrestTest(unittest.TestCase):
         self.assertTrue(any("structure" in p for p in res["problems"]))
         self.assertTrue(any("length" in p for p in res["problems"]))
 
+    def test_hindi_words_match_whole_words_only(self):
+        self.assertEqual(kids_policy._hits("चलो डायनासोर बनाते हैं, अभूतपूर्व टावर!", ["डायन", "भूत"]), [])
+        self.assertEqual(kids_policy._hits("वहाँ भूत है", ["भूत"]), ["भूत"])
+        self.assertEqual(kids_policy._hits("भूतों की कहानी", ["भूत"]), ["भूत"])
+        self.assertEqual(kids_policy._hits("सब्सक्राइब नहीं किया तो रोओगे", ["सब्सक्राइब नहीं किया तो"]),
+                         ["सब्सक्राइब नहीं किया तो"])
+
     def test_latin_words_match_whole_words_only(self):
         self.assertEqual(kids_policy._hits("a new skill", ["kill"]), [])
         self.assertEqual(kids_policy._hits("don't kill it", ["kill"]), ["kill"])
@@ -154,12 +160,33 @@ class HouseArrestTest(unittest.TestCase):
             self.assertEqual(chk.call_count, 2)
             self.assertNotIn("1", ha.state(self.cid).get("memory") or {})
 
-    def test_series_episodes_are_made_for_kids_and_keep_their_release_time(self):
+    def test_audience_general_by_default_and_switchable(self):
         from studio.youtube import upload
+        channels.update(self.cid, {"made_for_kids": True})
+        with mock.patch("studio.worker.enqueue"):
+            pid = ha.start(self.cid, 4)
+        self.assertFalse(upload._made_for_kids(pipeline.load(pid)))       # general audience, even on a kids channel
+        ha.set_audience(self.cid, "kids")
+        self.assertTrue(upload._made_for_kids(pipeline.load(pid)))
+        ha.set_audience(self.cid, "general")
+
+    def test_spooky_words_allowed_for_general_audience_but_not_gore(self):
+        sp = ha.write(self.cid, 1)
+        sp["scenes"][17]["lines"][0]["text"] = "रात को स्टोर रूम में भूत की आवाज़ आई, या कोई चुड़ैल बनकर डरा रहा है?"
+        self.assertTrue(kids_policy.check_script(sp, self.cid, 1, earlier=[], use_ai=False)["passed"])
+        sp["scenes"][17]["lines"][1]["text"] = "उसके हाथ में चाकू था और खून बह रहा था"
+        res = kids_policy.check_script(sp, self.cid, 1, earlier=[], use_ai=False)
+        self.assertIn("violence or gore", " ".join(res["problems"]))
+        ha.set_audience(self.cid, "kids")
+        sp["scenes"][17]["lines"][1]["text"] = "चलो सो जाते हैं"
+        res = kids_policy.check_script(sp, self.cid, 1, earlier=[], use_ai=False)
+        self.assertIn("scary content", " ".join(res["problems"]))
+        ha.set_audience(self.cid, "general")
+
+    def test_series_episodes_keep_their_release_time(self):
         with mock.patch("studio.worker.enqueue"):
             pid = ha.start(self.cid, 3)
         p = pipeline.load(pid)
-        self.assertTrue(upload._made_for_kids(p))
         self.assertEqual(pipeline.slot_for(p, channels.get(self.cid)), None if ha.release_at(self.cid, 3) <=
                          db.iso() else ha.release_at(self.cid, 3))
 
