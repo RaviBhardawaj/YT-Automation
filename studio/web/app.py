@@ -1651,6 +1651,21 @@ async def api_secret(request: Request, name: str):
     return ok(set=True)
 
 
+@app.post("/api/secrets/{name}/reveal")
+def api_secret_reveal(name: str):
+    """Hand one saved key back to the signed-in platform admin so they can copy it (Settings › Credentials).
+    Admin-only through ADMIN_ONLY; a POST so the CSRF check applies. The value is never logged or cached."""
+    if name not in settings.SECRETS or name in ("google_refresh_token",):
+        return bad("unknown secret")
+    value = settings.secret(name)
+    if not value:
+        return bad("This key is not saved yet.", 404)
+    logs.event("info", "settings", f"Credential shown for copying: {settings.SECRETS[name]['label']}")
+    resp = ok(value=value)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.post("/api/providers/{pid}/test")
 def api_provider_test(pid: str):
     from pydantic import BaseModel

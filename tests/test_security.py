@@ -138,3 +138,64 @@ class RobustnessTests(unittest.TestCase):
         r = client(tok).post("/api/media/upload", headers={"X-Filename": "evil%0d%0aname.exe"}, content=b"x")
         self.assertNotIn("\r", r.text)
         self.assertFalse(r.json()["ok"])
+
+
+class CopyKeyTests(unittest.TestCase):
+    """Settings › Credentials › Show / Copy: only the platform admin, only by POST with the CSRF token."""
+
+    def setUp(self):
+        from studio import settings
+        self.settings = settings
+        self.store = {}
+        self.patches = [
+            mock.patch("keyring.get_password", lambda svc, n: self.store.get(n)),
+            mock.patch("keyring.set_password", lambda svc, n, v: self.store.__setitem__(n, v)),
+        ]
+        for p in self.patches:
+            p.start()
+        settings._secret_cache.clear()
+        settings.set_secret("anthropic_api_key", "sk-ant-test-1234567890abcd")
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.settings._secret_cache.clear()
+
+    def test_admin_can_reveal_a_saved_key(self):
+        _, tok = user("sec-admin@test.local")
+        r = client(tok).post("/api/secrets/anthropic_api_key/reveal", json={})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["value"], "sk-ant-test-1234567890abcd")
+        self.assertEqual(r.headers.get("cache-control"), "no-store")
+
+    def test_key_value_is_not_written_to_the_log(self):
+        from studio import logs
+        _, tok = user("sec-admin@test.local")
+        with mock.patch.object(logs, "event") as ev:
+            client(tok).post("/api/secrets/anthropic_api_key/reveal", json={})
+        self.assertNotIn("sk-ant-test", repr(ev.call_args_list))
+
+    def test_missing_and_unknown_keys(self):
+        _, tok = user("sec-admin@test.local")
+        c = client(tok)
+        self.assertEqual(c.post("/api/secrets/pexels_api_key/reveal", json={}).status_code, 404)
+        self.assertEqual(c.post("/api/secrets/google_refresh_token/reveal", json={}).status_code, 400)
+        self.assertEqual(c.post("/api/secrets/nope/reveal", json={}).status_code, 400)
+
+    def test_other_users_and_signed_out_visitors_cannot_reveal(self):
+        _, tok = user("sec-member@test.local")
+        self.assertEqual(client(tok).post("/api/secrets/anthropic_api_key/reveal", json={}).status_code, 403)
+        self.assertIn(client().post("/api/secrets/anthropic_api_key/reveal", json={}).status_code, (401, 403))
+
+    def test_reveal_needs_the_csrf_token(self):
+        _, tok = user("sec-admin@test.local")
+        c = client(tok)
+        del c.headers["X-CSRF-Token"]
+        self.assertEqual(c.post("/api/secrets/anthropic_api_key/reveal", json={}).status_code, 403)
+
+    def test_credentials_tab_shows_copy_buttons_without_the_key(self):
+        _, tok = user("sec-admin@test.local")
+        r = client(tok).get("/settings?tab=keys")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('data-copy-secret="anthropic_api_key"', r.text)
+        self.assertNotIn("sk-ant-test-1234567890abcd", r.text)

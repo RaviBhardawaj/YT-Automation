@@ -118,6 +118,44 @@ document.addEventListener("click", async e => {
   } catch (err) { toast(err.message, "err"); }
 });
 
+// show / copy a saved key (Settings › Credentials) -----------------------------
+const _revealed = {};
+async function fetchSecret(name) {
+  if (!_revealed[name]) _revealed[name] = (await api(`/api/secrets/${name}/reveal`, {})).value;
+  return _revealed[name];
+}
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement("textarea");                 // plain-http fallback (non-localhost)
+  ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  try { if (!document.execCommand("copy")) throw new Error("Copy was blocked by the browser"); }
+  finally { ta.remove(); }
+}
+document.addEventListener("click", async e => {
+  const show = e.target.closest("[data-reveal-secret]");
+  const copy = e.target.closest("[data-copy-secret]");
+  const b = show || copy;
+  if (!b) return;
+  const name = show ? b.dataset.revealSecret : b.dataset.copySecret;
+  const view = document.querySelector(`[data-secret-view="${name}"]`);
+  b.disabled = true;
+  try {
+    if (show && view && view.dataset.shown) {                    // second click hides it again
+      view.textContent = view.dataset.masked; delete view.dataset.shown; b.textContent = "Show";
+      return;
+    }
+    const value = await fetchSecret(name);
+    if (show && view) {
+      view.dataset.masked = view.textContent; view.textContent = value; view.dataset.shown = "1"; b.textContent = "Hide";
+    } else {
+      await copyText(value);
+      toast("Key copied to the clipboard");
+    }
+  } catch (err) { toast(err.message, "err"); }
+  finally { b.disabled = false; }
+});
+
 // model lists ---------------------------------------------------------------
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-load-models]");

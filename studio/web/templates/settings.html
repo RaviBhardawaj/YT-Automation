@@ -78,11 +78,17 @@
 {% elif tab == 'keys' %}
 <div class="card">
   <h2>Credentials</h2>
-  <p class="muted">Each key is optional. Add one only when you enable the feature it powers. Keys go straight to the macOS Keychain (service “yt-automation-studio”) and are never shown again.</p>
+  <p class="muted">Each key is optional. Add one only when you enable the feature it powers. Keys go straight to the macOS Keychain (service “yt-automation-studio”) and are hidden by default. Use <b>Show</b> or <b>Copy</b> next to a saved key when you need it somewhere else.</p>
   <table>
     {% for k in secrets if k.name not in ('google_oauth_client_secret','google_refresh_token') %}
     <tr><td style="width:36%"><b>{{ k.label }}</b><div class="muted small">{{ k.purpose }}</div><a class="small" href="{{ k.url }}" target="_blank" rel="noopener">Get a key ↗</a></td>
-      <td>{% if k.set %}<span class="chip ok">saved {{ k.hint }}</span>{% else %}<span class="chip">not set</span>{% endif %}</td>
+      <td>{% if k.set %}<span class="chip ok">saved {{ k.hint }}</span>
+        <div class="row" style="margin-top:6px">
+          <code data-secret-view="{{ k.name }}" style="word-break:break-all;user-select:all">••••••••{{ k.hint[1:] if k.hint.startswith('…') else '' }}</code></div>
+        <div class="row" style="margin-top:6px">
+          <button class="sm" data-reveal-secret="{{ k.name }}">Show</button>
+          <button class="sm" data-copy-secret="{{ k.name }}">Copy</button></div>
+        {% else %}<span class="chip">not set</span>{% endif %}</td>
       <td><div class="row"><input type="password" autocomplete="off" data-secret="{{ k.name }}" placeholder="{{ 'Replace key' if k.set else 'Paste key' }}" style="max-width:280px">
         <button class="sm primary" data-save-secret="{{ k.name }}">Save</button>
         {% if k.set %}<button class="sm danger" data-save-secret="{{ k.name }}" data-clear>Remove</button>{% endif %}</div></td></tr>
